@@ -59,27 +59,25 @@ case "$1" in
       tmux rename-window -t $SESSION:1 'editor'
       tmux send-keys -t $SESSION:editor 'nvim .' C-m
 
-      tmux new-window -t $SESSION:2 -n 'root' -c ~/projects/recipe/recipe/
+      tmux new-window -t $SESSION:3 -n 'root' -c ~/projects/recipe/recipe/
       tmux send-keys -t $SESSION:root 'docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"' C-m
 
-      # tmux new-window -t $SESSION:3 -n 'cli' -c ~/projects/recipe/apps/cli
-      # tmux send-keys -t $SESSION:cli 'clear' C-m
+      tmux new-window -t $SESSION:2 -n 'claude' -c ~/projects/recipe/recipe/
+      tmux send-keys -t $SESSION:claude 'claude' C-m
 
-      tmux new-window -t $SESSION:3 -n 'server' -c ~/projects/recipe/recipe/
+      tmux new-window -t $SESSION:4 -n 'server' -c ~/projects/recipe/recipe/
       tmux send-keys -t $SESSION:server 'yarn install && yarn build && yarn build && yarn dev' C-m
 
       # sleep 5
       #
-      # tmux new-window -t $SESSION:5 -n 'zrokapp' -c ~/projects/recipe
+      # tmux new-window -t $SESSION:6 -n 'zrokapp' -c ~/projects/recipe
       # tmux send-keys -t $SESSION:zrokapp 'zrok share reserved kalpeshrecipeapp' C-m
       #
       # sleep 5
       #
-      # tmux new-window -t $SESSION:6 -n 'zrokapi' -c ~/projects/recipe
+      # tmux new-window -t $SESSION:7 -n 'zrokapi' -c ~/projects/recipe
       # tmux send-keys -t $SESSION:zrokapi 'zrok share reserved kalpeshrecipeapi' C-m
       #
-      # tmux new-window -t $SESSION:7 -n 'gemini' -c ~/projects/recipe
-      # tmux send-keys -t $SESSION:gemini 'gemini' C-m
     fi
 
     tmux attach -t $SESSION
