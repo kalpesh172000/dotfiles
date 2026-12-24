@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 
 SESSION="synergy"
+ROOT="$HOME/projects/synergy"   # monorepo root (apps/*, packages/*, migrations/)
+SERVICES="mysql redis minio inngest"   # local Docker containers shared by the apps
+
+SELF="$HOME/.local/bin/synergy"
+PREP_STATE="${TMPDIR:-/tmp}/synergy-prep-$SESSION"   # marker files shared by the server windows (see "prep" below)
+
+# The NestJS apps and the CLI must run from the repo root (env files and migrations/ are resolved relative to it).
+cd "$ROOT" || { echo "❌ $ROOT not found"; exit 1; }
+
+# Run the admin CLI workspace: synergy_cli db migrations:run
+synergy_cli() {
+  yarn cli "$@"
+}
 
 case "$1" in
   start)
@@ -29,12 +42,19 @@ case "$1" in
     echo "✅ Docker daemon is running!"
 
     echo "🚀 Starting Docker containers..."
-    for svc in mysql redis minio inngest; do
-      if docker ps -q -f name=$svc >/dev/null 2>&1; then
+    for svc in $SERVICES; do
+      RUNNING=$(docker ps -q -f name=^/${svc}$)
+
+      if [ -n "$RUNNING" ]; then
         echo "✔️  $svc already running."
-      elif docker ps -a -q -f name=$svc >/dev/null 2>&1; then
+        continue
+      fi
+
+      EXISTING=$(docker ps -aq -f name=^/${svc}$)
+
+      if [ -n "$EXISTING" ]; then
         echo "🔄 Starting $svc..."
-        docker start $svc >/dev/null 2>&1 && echo "✔️  $svc started."
+        docker start "$svc" >/dev/null && echo "✔️  $svc started."
       else
         echo "⚠️  $svc container not found. You may need to recreate it."
       fi
@@ -42,39 +62,78 @@ case "$1" in
 
     sleep 3
 
+    # Local dev reads these from the repo root (see README "Environment files").
+    for f in .api.env .henchmen.env .cli.env; do
+      [ -f "$ROOT/$f" ] || echo "⚠️  $f missing in $ROOT (copy from envs/$f.example)"
+    done
+
+    # A new start must install and build again, so drop the markers of the previous one.
+    rm -rf "$PREP_STATE".*
+
     echo "💻 Launching tmux workspace '$SESSION'..."
 
     tmux has-session -t $SESSION 2>/dev/null
     if [ $? != 0 ]; then
       echo "Creating new tmux session '$SESSION'..."
 
-      tmux new-session -d -s $SESSION -c ~/projects/synergy/backend
+      tmux new-session -d -s $SESSION -c ~/projects/synergy
       tmux rename-window -t $SESSION:1 'editor'
       tmux send-keys -t $SESSION:editor 'nvim .' C-m
 
-      tmux new-window -t $SESSION:2 -n 'root' -c ~/projects/synergy/backend
+      tmux new-window -t $SESSION:3 -n 'root' -c ~/projects/synergy
       tmux send-keys -t $SESSION:root 'docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"' C-m
 
-      tmux new-window -t $SESSION:3 -n 'cli' -c ~/projects/synergy/backend/apps/cli
-      tmux send-keys -t $SESSION:cli 'clear' C-m
+      tmux new-window -t $SESSION:2 -n 'claude' -c ~/projects/synergy
+      tmux send-keys -t $SESSION:claude 'claude' C-m
 
-      tmux new-window -t $SESSION:4 -n 'server' -c ~/projects/synergy/backend
-      tmux send-keys -t $SESSION:server 'yarn start:dev' C-m
+      tmux new-window -t $SESSION:4 -n 'server' -c ~/projects/synergy
+      tmux send-keys -t $SESSION:server "$SELF prep && yarn workspace @synergy/api dev" C-m
 
-      tmux new-window -t $SESSION:5 -n 'gemini' -c ~/projects/synergy
-      tmux send-keys -t $SESSION:gemini 'gemini' C-m
+      tmux new-window -t $SESSION:5 -n 'henchmen' -c ~/projects/synergy
+      tmux send-keys -t $SESSION:henchmen "$SELF prep && yarn workspace @synergy/henchmen dev" C-m
+
+      tmux new-window -t $SESSION:6 -n 'backoffice' -c ~/projects/synergy
+      tmux send-keys -t $SESSION:backoffice "$SELF prep && yarn workspace @synergy/backoffice dev" C-m
+
+      tmux new-window -t $SESSION:7 -n 'web' -c ~/projects/synergy
+      tmux send-keys -t $SESSION:web "$SELF prep && yarn workspace @synergy/web dev" C-m
+
       # sleep 5
       #
-      # tmux new-window -t $SESSION:5 -n 'zrokapp' -c ~/projects/synergy
+      # tmux new-window -t $SESSION:6 -n 'zrokapp' -c ~/projects/synergy
       # tmux send-keys -t $SESSION:zrokapp 'zrok share reserved kalpeshsynergyapp' C-m
       #
       sleep 5
 
-      tmux new-window -t $SESSION:6 -n 'zrokapi' -c ~/projects/synergy/backend/
+      tmux new-window -t $SESSION:8 -n 'zrokapi' -c ~/projects/synergy/
       tmux send-keys -t $SESSION:zrokapi 'zrok share reserved kalpeshsynergy' C-m
     fi
 
+    tmux select-window -t $SESSION:editor 2>/dev/null
     tmux attach -t $SESSION
+    ;;
+
+  prep)
+    # Run before each server starts: yarn install && yarn build. The server windows start at the same time and
+    # share one repo, so only the first one to get here does the work; the others wait for its result.
+    # Parallel installs or builds would race on node_modules and the dist folders.
+    if mkdir "$PREP_STATE.lock" 2>/dev/null; then
+      echo "📦 yarn install && yarn build"
+      if yarn install && yarn build; then
+        touch "$PREP_STATE.ok"
+      else
+        touch "$PREP_STATE.failed"
+        echo "❌ install/build failed. Fix it and restart this window."
+        exit 1
+      fi
+    else
+      echo "⏳ Waiting for yarn install && yarn build (running in another window)..."
+      until [ -e "$PREP_STATE.ok" ] || [ -e "$PREP_STATE.failed" ]; do sleep 1; done
+      if [ -e "$PREP_STATE.failed" ]; then
+        echo "❌ install/build failed in the other window."
+        exit 1
+      fi
+    fi
     ;;
 
   stop)
@@ -82,8 +141,8 @@ case "$1" in
     tmux kill-session -t $SESSION 2>/dev/null
 
     echo "🛑 Stopping Docker containers..."
-    for svc in mysql redis minio inngest; do
-      docker stop $svc >/dev/null 2>&1 && echo "Stopped $svc"
+    for svc in $SERVICES; do
+      docker stop "$svc" >/dev/null 2>&1 && echo "Stopped $svc"
     done
     ;;
 
@@ -101,18 +160,32 @@ case "$1" in
 
     echo "🧬 Generating migration: $FILENAME"
 
-    yarn start cli -- -- db migrations:generate ./migrations/"$FILENAME" --js
+    synergy_cli db migrations:generate ./migrations/"$FILENAME" --js
     ;;
   run)
-    yarn start cli -- -- db migrations:run
+    synergy_cli db migrations:run
+    ;;
+  show)
+    synergy_cli db migrations:show
     ;;
   init)
-    yarn start cli -- -- db drop && yarn start cli -- -- db init
+    # Fresh database: drop it if present, create it empty, migrate, load the initial seed data.
+    synergy_cli db init && synergy_cli db migrations:run && synergy_cli db seed --initial
+    ;;
+  setup)
+    # First time on this machine: migrate and load the initial seed data.
+    synergy_cli db migrations:run && synergy_cli db seed --initial
     ;;
   seed)
-    yarn start cli -- -- db seed 
+    synergy_cli db seed && synergy_cli db seed --initial
+    ;;
+  lint)
+    yarn lint
+    ;;
+  format)
+    yarn format
     ;;
   *)
-    echo "Usage: synergy {start|stop|docker|generate filename|run}"
+    echo "Usage: synergy {start|stop|docker|setup|init|run|show|seed|generate <name>|lint|format}"
     ;;
 esac
