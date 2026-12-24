@@ -1,2 +1,4 @@
 .config/nvim/lazy-lock.json
 .DS_Store
+.config/gcloud/
+.config/razorpay-mcp/*.env
