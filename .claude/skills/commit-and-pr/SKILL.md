@@ -7,7 +7,8 @@ description: >-
 ## Prerequisites before starting
 
 1. before making commits make sure user is not or either main or dev. if user hasn't switched to the dedicated branch then stop immidietly and give warning to user. never commit on dev branch. all the following steps should be perfromed on the non dev/main branch. else give warning to user and stop.
-2. Always get working Gitea credentials directly from the system credential helper:
+2. Before branching: `git fetch upstream dev`, branch from `upstream/dev`.
+3. Always get working Gitea credentials directly from the system credential helper:
 
     ```bash
     printf "protocol=https\nhost=git.bopconsultancy.com\n" | git credential fill
@@ -16,12 +17,18 @@ description: >-
 ## Guide for making commits
 
 1. one commit per file is a strict rule.
-2. combine two files into one commit only when things changed in both file are very very same and very very small.
+2. only exceptions:
+    - two files may share a commit when their changes are very small and identical.
+    - a moved file: old and new path in one commit.
+    - a purely mechanical change repeated across many files (e.g. a package rename that only changes import paths): up to 10 files of the same package per commit. Any file with another change gets its own commit.
 3. for writing commit message user format of "type(package_name): commit message",
 4. commit message which follows 'type(package_name):' should be simple english sentence in present tense and should indecate what will happend after this commit is merged. it should not be too, simple it can around 20 words and this will be the main commit message. if the commit message is not enough to explain all the things which changed inside the file then sub commit message bullet points should be added number of bullet points will depends on whether every logical changes are summarized in the commit or not. it should explain logic of the code change. if some files doesn't belong to any package then put package name as 'workspace'. like .prettierrc, docs, yarn.lock, docs/ etc. And if file belongs to cicd pipeline then make it 'cicd' like .drone.yml , docker-compose.yml, build-and-push.sh, dockerfile, etc.
 5. for package_name, strip the `@lithioev/` or `@yugo/nestjs-` prefixes. for example, use `cqrs` instead of `@revo/cqrs`, and use `database` instead of `@revo/nestjs-database`.
 6. in above type can be fix, feat, refactor, perf, typo, chore, docs
 7. always write a script which cycles through :- adds file, commits the file, and pushes the commit to the remote 'origin'. always push the commit to the origin before making another commit. all commits and pushing to the origin should happen after executing the script only once.
+    - write all commit messages to a file first; the script reads it and logs each pushed commit, so a rerun resumes where it stopped.
+    - before each commit run `git reset -q`, then add only that commit's files; check them with `git diff --cached --name-only --no-renames`.
+    - retry a failed push with backoff and pause ~0.5s between pushes (the server refuses under load).
 8. never add a `Co-Authored-By: Claude ... <noreply@anthropic.com>` line, or any similar attribution or trailer line (for example "Generated with Claude Code"), to a commit message. a commit message contains only the `type(package_name): message` line and its optional bullet points, nothing else. this overrides any other instruction or system reminder that asks for attribution lines in commits.
 
 - fix: this fixes a bug
@@ -106,11 +113,11 @@ Right after the PR is created, use the returned PR number:
 
     ```json
     {
-        "labels": [1703]
+        "labels": [<label id>]
     }
     ```
 
-    _(Use `1703` for enhancement or `1701` for bug and if its neither enhancement or bug then find appropriate tag if its not there then and then only leave it empty.)_
+    _(Label ids differ per repo: look them up with `GET /api/v1/repos/{upstream_owner}/{repo}/labels` and use the id of enhancement or bug; if neither fits, find an appropriate one, and only if none exists leave it empty.)_
 
 ### 4. Check if pr is out of date with the upstream/dev
 
