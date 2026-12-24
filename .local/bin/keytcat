@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+
+SESSION="keytcat"
+ROOT="$HOME/projects/keytcat"
+REQUIRED_NODE=26                # minimum Node version for the web tooling
+
+SELF="$HOME/.local/bin/keytcat"
+PREP_STATE="${TMPDIR:-/tmp}/keytcat-prep-$SESSION"   # marker files shared by the server and watch windows (see "prep" below)
+
+# No Docker here: the default DATABASE_CLIENT=sqlite lives in a single file under DATA_DIR.
+cd "$ROOT" || { echo "❌ $ROOT not found"; exit 1; }
+
+check_node() {
+  local major
+  major=$(node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/')
+  if [ -z "$major" ] || [ "$major" -lt "$REQUIRED_NODE" ]; then
+    echo "❌ Node $REQUIRED_NODE or newer is required (found: $(node --version 2>/dev/null || echo none))."
+    echo "👉 Try: fnm use $REQUIRED_NODE   (the repo has a .node-version file)"
+    return 1
+  fi
+}
+
+# Path of the sqlite file: the environment wins, then .env, as the app itself resolves them.
+db_file() {
+  local file="${DATABASE_FILENAME:-}"
+  if [ -z "$file" ] && [ -f "$ROOT/.env" ]; then
+    file=$(grep -E '^DATABASE_FILENAME=' "$ROOT/.env" | tail -n 1 | cut -d= -f2-)
+  fi
+  echo "${file/#\~/$HOME}"
+}
+
+# Create the tables and the example users, only when there is no sqlite database yet.
+init_db_if_missing() {
+  local client="${DATABASE_CLIENT:-}"
+  if [ -z "$client" ] && [ -f "$ROOT/.env" ]; then
+    client=$(grep -E '^DATABASE_CLIENT=' "$ROOT/.env" | tail -n 1 | cut -d= -f2-)
+  fi
+  [ "${client:-sqlite}" = "sqlite" ] || return 0
+
+  local file
+  file=$(db_file)
+  if [ -n "$file" ] && [ ! -f "$file" ]; then
+    echo "🗄️  No database at $file, creating it..."
+    ./packages/devenv/lib/initdb.ts
+  else
+    echo "✔️  Database already exists."
+  fi
+}
+
+case "$1" in
+  start)
+    check_node || exit 1
+
+    if [ ! -f "$ROOT/package.json" ]; then
+      echo "❌ No package.json in $ROOT: the app is not scaffolded yet (see PLAN.md, milestone M0)."
+      exit 1
+    fi
+
+    if [ ! -f "$ROOT/.env" ]; then
+      echo "📝 Creating .env from .env.example..."
+      cp "$ROOT/.env.example" "$ROOT/.env" || exit 1
+      echo "👉 Check DATA_DIR and DATABASE_FILENAME in $ROOT/.env"
+    fi
+
+    if [ ! -d "$ROOT/node_modules" ]; then
+      echo "📦 node_modules missing, running npm install..."
+      npm install || exit 1
+    fi
+
+    # A new start must build again, so drop the markers of the previous one.
+    rm -rf "$PREP_STATE".*
+
+    echo "💻 Launching tmux workspace '$SESSION'..."
+
+    tmux has-session -t $SESSION 2>/dev/null
+    if [ $? != 0 ]; then
+      echo "Creating new tmux session '$SESSION'..."
+
+      tmux new-session -d -s $SESSION -c "$ROOT"
+      tmux rename-window -t $SESSION:1 'editor'
+      tmux send-keys -t $SESSION:editor 'nvim .' C-m
+
+      tmux new-window -t $SESSION:3 -n 'root' -c "$ROOT"
+      tmux send-keys -t $SESSION:root 'git status -sb' C-m
+
+      tmux new-window -t $SESSION:2 -n 'claude' -c "$ROOT"
+      tmux send-keys -t $SESSION:claude 'claude' C-m
+
+      tmux new-window -t $SESSION:4 -n 'server' -c "$ROOT"
+      tmux send-keys -t $SESSION:server "$SELF prep && npm start" C-m
+
+      tmux new-window -t $SESSION:5 -n 'watch' -c "$ROOT"
+      tmux send-keys -t $SESSION:watch "$SELF wait && npm run watch" C-m
+    fi
+
+    tmux select-window -t $SESSION:editor 2>/dev/null
+    tmux attach -t $SESSION
+    ;;
+
+  prep)
+    # Runs before the server starts: one dev build and the database. The watch window waits for the result,
+    # because two webpack runs at once would race on root/public/assets (its output is cleaned on every build).
+    check_node || { touch "$PREP_STATE.failed"; exit 1; }
+    echo "🔨 npm run build-dev"
+    if npm run build-dev; then
+      # No database until the Rust server lands (M4); init_db_if_missing is kept for then.
+      touch "$PREP_STATE.ok"
+    else
+      touch "$PREP_STATE.failed"
+      echo "❌ build failed. Fix it and restart this window."
+      exit 1
+    fi
+    ;;
+
+  wait)
+    echo "⏳ Waiting for the first build (running in the server window)..."
+    until [ -e "$PREP_STATE.ok" ] || [ -e "$PREP_STATE.failed" ]; do sleep 1; done
+    if [ -e "$PREP_STATE.failed" ]; then
+      echo "❌ the first build failed in the server window."
+      exit 1
+    fi
+    ;;
+
+  stop)
+    echo "🛑 Stopping tmux session..."
+    tmux kill-session -t $SESSION 2>/dev/null
+    rm -rf "$PREP_STATE".*
+    ;;
+
+  restart)
+    # The server does not reload by itself: after changing packages/server, restart it once webpack --watch has rebuilt.
+    echo "🔄 Restarting the server window..."
+    tmux send-keys -t $SESSION:server C-c
+    sleep 1
+    tmux send-keys -t $SESSION:server 'npm start' C-m
+    ;;
+
+  setup)
+    # First time on this machine: install, build, create the database and the example users.
+    check_node || exit 1
+    npm install && npm run build-dev
+    ;;
+
+  build)
+    check_node || exit 1
+    npm run build
+    ;;
+  compile)
+    check_node || exit 1
+    npm run compile
+    ;;
+  test)
+    # sqlite instead of the default MySQL, so no database server is needed.
+    check_node || exit 1
+    env DATABASE_CLIENT=sqlite npm test
+    ;;
+  lint)
+    check_node || exit 1
+    npm run lint && npm run stylelint
+    ;;
+  format)
+    check_node || exit 1
+    npm run format
+    ;;
+  *)
+    echo "Usage: keytcat {start|stop|restart|setup|build|compile|test|lint|format}"
+    ;;
+esac
