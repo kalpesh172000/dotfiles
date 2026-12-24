@@ -12,10 +12,13 @@ case "$1" in
       tmux rename-window -t $SESSION:1 'editor'
       tmux send-keys -t $SESSION:editor 'nvim .' C-m
 
-      tmux new-window -t $SESSION:2 -n 'root' -c ~/projects/vulkan/testvulkan
+      tmux new-window -t $SESSION:3 -n 'root' -c ~/projects/vulkan/testvulkan
       tmux send-keys -t $SESSION:root 'clear' C-m
 
-      tmux new-window -t $SESSION:3 -n 'build' -c ~/projects/vulkan/testvulkan/build/
+      tmux new-window -t $SESSION:2 -n 'claude' -c ~/projects/vulkan/testvulkan
+      tmux send-keys -t $SESSION:claude 'claude' C-m
+
+      tmux new-window -t $SESSION:4 -n 'build' -c ~/projects/vulkan/testvulkan/build/
       tmux send-keys -t $SESSION:build 'clear' C-m
     fi
 
