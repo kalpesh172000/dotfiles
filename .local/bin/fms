@@ -30,7 +30,7 @@ case "$1" in
 
 
     echo "🚀 Starting Docker containers..."
-    for svc in mysql redis minio inngest; do
+    for svc in postgres mysql redis minio inngest; do
       RUNNING=$(docker ps -q -f name=^/${svc}$)
 
       if [ -n "$RUNNING" ]; then
@@ -43,6 +43,12 @@ case "$1" in
       if [ -n "$EXISTING" ]; then
         echo "🔄 Starting $svc..."
         docker start "$svc"
+      elif [ "$svc" = "postgres" ]; then
+        # One shared PostgreSQL for every project on this machine (fms/CLAUDE.md "Local setup").
+        echo "🐘 Creating the shared postgres container..."
+        docker run -d --name postgres --restart unless-stopped -p 5432:5432 \
+          -e POSTGRES_PASSWORD=123456 -v postgres_data:/var/lib/postgresql/data postgres:16-alpine
+        echo "👉 First time for FMS on this machine? Run: fms setup"
       else
         echo "⚠️  $svc container not found."
       fi
@@ -60,32 +66,30 @@ case "$1" in
       tmux rename-window -t $SESSION:1 'editor'
       tmux send-keys -t $SESSION:editor 'nvim .' C-m
 
-      tmux new-window -t $SESSION:2 -n 'root' -c ~/projects/lithioev/fms
+      tmux new-window -t $SESSION:3 -n 'root' -c ~/projects/lithioev/fms
       tmux send-keys -t $SESSION:root 'docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"' C-m
 
-      # tmux new-window -t $SESSION:3 -n 'cli' -c ~/projects/fms/apps/cli
-      # tmux send-keys -t $SESSION:cli 'clear' C-m
+      tmux new-window -t $SESSION:2 -n 'claude' -c ~/projects/lithioev/fms
+      tmux send-keys -t $SESSION:claude 'claude' C-m
 
-      tmux new-window -t $SESSION:3 -n 'server' -c ~/projects/lithioev/fms
-      tmux send-keys -t $SESSION:server 'yarn install && yarn build && yarn build && yarn workspace @yugo/api dev' C-m
+      tmux new-window -t $SESSION:4 -n 'server' -c ~/projects/lithioev/fms
+      tmux send-keys -t $SESSION:server 'yarn install && yarn build && yarn build && yarn workspace @fms/api dev' C-m
 
-      tmux new-window -t $SESSION:4 -n 'backoffice' -c ~/projects/lithioev/fms/
-      tmux send-keys -t $SESSION:backoffice 'yarn workspace @yugo/backoffice dev' C-m
+      tmux new-window -t $SESSION:5 -n 'backoffice' -c ~/projects/lithioev/fms/
+      tmux send-keys -t $SESSION:backoffice 'yarn workspace @fms/backoffice dev' C-m
 
-      tmux new-window -t $SESSION:5 -n 'henchmen' -c ~/projects/lithioev/fms/
-      tmux send-keys -t $SESSION:henchmen 'yarn workspace @yugo/henchmen dev' C-m
+      tmux new-window -t $SESSION:6 -n 'henchmen' -c ~/projects/lithioev/fms/
+      tmux send-keys -t $SESSION:henchmen 'yarn workspace @fms/henchmen dev' C-m
       # sleep 5
       #
-      # tmux new-window -t $SESSION:5 -n 'zrokapp' -c ~/projects/fms
+      # tmux new-window -t $SESSION:6 -n 'zrokapp' -c ~/projects/fms
       # tmux send-keys -t $SESSION:zrokapp 'zrok share reserved kalpeshfmsapp' C-m
       #
       # sleep 5
       #
-      # tmux new-window -t $SESSION:6 -n 'zrokapi' -c ~/projects/fms
+      # tmux new-window -t $SESSION:7 -n 'zrokapi' -c ~/projects/fms
       # tmux send-keys -t $SESSION:zrokapi 'zrok share reserved kalpeshfmsapi' C-m
       #
-      # tmux new-window -t $SESSION:7 -n 'gemini' -c ~/projects/fms
-      # tmux send-keys -t $SESSION:gemini 'gemini' C-m
     fi
 
     tmux attach -t $SESSION
@@ -96,7 +100,7 @@ case "$1" in
     tmux kill-session -t $SESSION 2>/dev/null
 
     echo "🛑 Stopping Docker containers..."
-    for svc in mysql redis minio inngest; do
+    for svc in postgres mysql redis minio inngest; do
       docker stop $svc >/dev/null 2>&1 && echo "Stopped $svc"
     done
     ;;
@@ -115,18 +119,31 @@ case "$1" in
 
     echo "🧬 Generating migration: $FILENAME"
 
-    yarn cli db migrations:generate ../../migrations/"$FILENAME" --js
+    # Diffs the built entities, so build first; the file goes to the repo-root migrations/.
+    yarn build && yarn cli db migrations:generate "$FILENAME"
     ;;
   run)
     yarn cli db migrations:run
     ;;
+  check)
+    yarn cli db migrations:check
+    ;;
+  provision)
+    # Roles, the fms database and the fms_template the tests clone, on the shared postgres container. Safe to repeat.
+    yarn cli db provision
+    ;;
+  setup)
+    # First time on this machine, or after the postgres volume was reset: provision, migrate, seed.
+    yarn cli db provision && yarn cli db migrations:run && yarn cli db seed --initial
+    ;;
   init)
-    yarn cli db drop && yarn cli db init
+    # A fresh, empty fms database (the template keeps citext and the schema rights), migrated and seeded.
+    yarn cli db provision && yarn cli db init && yarn cli db migrations:run && yarn cli db seed --initial
     ;;
   seed)
     yarn cli db seed && yarn cli db seed --initial
     ;;
   *)
-    echo "Usage: fms {start|stop|docker|generate filename|run}"
+    echo "Usage: fms {start|stop|docker|setup|provision|init|run|check|seed|generate <name>}"
     ;;
 esac
