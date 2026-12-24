@@ -52,11 +52,11 @@ case "$1" in
       tmux rename-window -t $SESSION:1 'editor'
       tmux send-keys -t $SESSION:editor 'nvim .' C-m
 
-      tmux new-window -t $SESSION:2 -n 'root' -c ~/projects/surge
+      tmux new-window -t $SESSION:3 -n 'root' -c ~/projects/surge
       tmux send-keys -t $SESSION:root 'docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"' C-m
 
-      tmux new-window -t $SESSION:3 -n 'cli' -c ~/projects/surge/apps/cli
-      tmux send-keys -t $SESSION:cli 'clear' C-m
+      tmux new-window -t $SESSION:2 -n 'claude' -c ~/projects/surge
+      tmux send-keys -t $SESSION:claude 'claude' C-m
 
       tmux new-window -t $SESSION:4 -n 'server' -c ~/projects/surge
       tmux send-keys -t $SESSION:server 'yarn dev --filter={api...,henchman...,web-game...,backoffice...}' C-m
@@ -71,8 +71,6 @@ case "$1" in
       tmux new-window -t $SESSION:6 -n 'zrokapi' -c ~/projects/surge
       tmux send-keys -t $SESSION:zrokapi 'zrok share reserved kalpeshsurgeapi' C-m
 
-      tmux new-window -t $SESSION:7 -n 'gemini' -c ~/projects/surge
-      tmux send-keys -t $SESSION:gemini 'gemini' C-m
     fi
 
     tmux attach -t $SESSION
